@@ -279,8 +279,13 @@ function initGaaMetering() {
 			return;
 		}
 		// A layout can hold controls it hides, which cannot take focus.
-		const firstAction = Array.from( gate.querySelectorAll( 'a[href], button:not([disabled])' ) )
+		const firstShown = ( selector ) => Array.from( gate.querySelectorAll( selector ) )
 			.find( ( element ) => element.getClientRects().length > 0 );
+		// On a registration form the reader's next step is typing an address, and
+		// focusing its submit button invites an empty submission. The honeypot
+		// field is also an email input, kept out of the tab order.
+		const firstAction = firstShown( 'input[type="email"]:not([disabled]):not([tabindex="-1"])' )
+			|| firstShown( 'a[href], button:not([disabled])' );
 		// Centred rather than aligned to the top, so a sticky header can't cover it.
 		( firstAction || gate ).scrollIntoView( { block: 'center' } );
 		if ( firstAction ) {
