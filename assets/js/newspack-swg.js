@@ -32,6 +32,32 @@ function parseJwt(token) {
 }
 
 /**
+ * How long a click or key press keeps a page user-activated: five seconds in
+ * Chrome and Firefox. See `showPaywall`.
+ */
+var TRANSIENT_ACTIVATION_MS = 5000;
+
+/**
+ * When the reader last clicked, tapped or pressed a key on this page itself.
+ * Input inside Google's cross-origin CTA frame never reaches this document,
+ * which is what lets `showPaywall` tell the two apart. This script loads
+ * async, so input before it ran went unseen: it starts as if input had just
+ * happened.
+ */
+var lastPageInputAt = performance.now();
+[ 'pointerdown', 'keydown' ].forEach( ( type ) => {
+	window.addEventListener( type, () => {
+		lastPageInputAt = performance.now();
+	}, true );
+} );
+// Focus leaves the page when the reader clicks or tabs into the CTA, and the
+// activation that follows is the CTA's, however recent the page input. Focus
+// moving into another frame, such as an ad, clears it too.
+window.addEventListener( 'blur', () => {
+	lastPageInputAt = -Infinity;
+} );
+
+/**
  * Initializes GaaMetering for SwG.
  */
 function initGaaMetering() {
@@ -223,14 +249,43 @@ function initGaaMetering() {
 	}
 
 	/**
-	 * Fires when Google declines Extended Access, or when the reader clicks
-	 * Subscribe on the EA CTA. In either case the WC Memberships paywall is
-	 * already rendered on the page (server-side) and exposes the publisher's
-	 * subscribe button, so this callback is intentionally a no-op — we do not
-	 * want to unlock the article here.
+	 * Takes the reader to the paywall after they click Subscribe on the Extended
+	 * Access CTA. Google closes the CTA, and Newspack's inline gate can sit well
+	 * below the fold, so without this the click appears to do nothing. Focus
+	 * moves with the scroll so keyboard and screen-reader users land there too.
+	 *
+	 * GaaMetering also calls this while the page loads, when Google declines
+	 * Extended Access, and passes nothing that tells the two calls apart. That
+	 * call must not move the reader past the article's opening. A click in
+	 * Google's cross-origin frame activates this page without any input event
+	 * reaching it, so the click is recognised as user activation with no recent
+	 * input on the page itself. A browser without `navigator.userActivation`
+	 * leaves the page alone.
+	 *
+	 * An overlay gate is already on screen and is left alone, as is a page
+	 * without Newspack's gate (WooCommerce Memberships' own notice, or no
+	 * paywall). The article stays locked, and checkout is not opened directly:
+	 * the gate may offer several products.
 	 */
 	showPaywall = () => {
-		// Intentionally empty. See JSDoc.
+		const activatedByGoogleFrame = navigator.userActivation
+			&& navigator.userActivation.isActive
+			&& performance.now() - lastPageInputAt > TRANSIENT_ACTIVATION_MS;
+		if ( ! activatedByGoogleFrame ) {
+			return;
+		}
+		const gate = document.querySelector( '.newspack-content-gate__inline-gate' );
+		if ( ! gate ) {
+			return;
+		}
+		// A layout can hold controls it hides, which cannot take focus.
+		const firstAction = Array.from( gate.querySelectorAll( 'a[href], button:not([disabled])' ) )
+			.find( ( element ) => element.getClientRects().length > 0 );
+		// Centred rather than aligned to the top, so a sticky header can't cover it.
+		( firstAction || gate ).scrollIntoView( { block: 'center' } );
+		if ( firstAction ) {
+			firstAction.focus( { preventScroll: true } );
+		}
 	}
 
 	/**
