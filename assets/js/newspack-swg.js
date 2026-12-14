@@ -287,7 +287,13 @@ function initGaaMetering() {
 		const firstAction = firstShown( 'input[type="email"]:not([disabled]):not([tabindex="-1"])' )
 			|| firstShown( 'a[href], button:not([disabled])' );
 		// Centred rather than aligned to the top, so a sticky header can't cover it.
-		( firstAction || gate ).scrollIntoView( { block: 'center' } );
+		// A visible scroll shows the reader where the paywall is in the article; a
+		// reader who asked for reduced motion gets the jump instead.
+		const reduceMotion = window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches;
+		( firstAction || gate ).scrollIntoView( {
+			block: 'center',
+			behavior: reduceMotion ? 'auto' : 'smooth',
+		} );
 		if ( firstAction ) {
 			firstAction.focus( { preventScroll: true } );
 		}
