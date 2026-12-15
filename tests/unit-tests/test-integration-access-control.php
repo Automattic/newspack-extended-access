@@ -248,14 +248,21 @@ class Newspack_Test_Integration_Access_Control extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Sign in as the test reader, a verified reader account.
+	 */
+	private function act_as_verified_reader() {
+		update_user_meta( $this->reader_id, \Newspack\Reader_Activation::READER, true );
+		update_user_meta( $this->reader_id, \Newspack\Reader_Activation::EMAIL_VERIFIED, true );
+		wp_set_current_user( $this->reader_id );
+	}
+
+	/**
 	 * Requests the userState Google receives for the test reader on the test post.
 	 *
 	 * @return array The userState.
 	 */
 	private function get_reader_user_state() {
-		update_user_meta( $this->reader_id, \Newspack\Reader_Activation::READER, true );
-		update_user_meta( $this->reader_id, \Newspack\Reader_Activation::EMAIL_VERIFIED, true );
-		wp_set_current_user( $this->reader_id );
+		$this->act_as_verified_reader();
 
 		$status_request = new WP_REST_Request( 'GET', '/newspack-extended-access/v1/login/status' );
 		$status_request->set_header( 'X-WP-Post-ID', (string) $this->post_id );
@@ -456,6 +463,154 @@ class Newspack_Test_Integration_Access_Control extends WP_UnitTestCase {
 		$user_state = $this->get_reader_user_state();
 
 		$this->assertSame( $user_state['registrationTimestamp'], $user_state['subscriptionTimestamp'] );
+	}
+
+	/**
+	 * Create a paywall gate that gives signed-in readers free articles per month.
+	 *
+	 * @param int $free_articles Monthly allowance.
+	 * @return int Gate ID.
+	 */
+	private function create_metered_paywall_gate( $free_articles ) {
+		return $this->create_gate_with_access_rules(
+			array(
+				array(
+					'slug'  => 'email_domain',
+					'value' => 'vip.example.com',
+				),
+			),
+			1,
+			array(
+				'metering' => array(
+					'enabled' => true,
+					'count'   => $free_articles,
+					'period'  => 'month',
+				),
+			)
+		);
+	}
+
+	/**
+	 * Open a post as the test reader, the way the article page does before the
+	 * page asks for the userState. Opening a restricted post spends a metered
+	 * view when the reader has one left.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool Whether the reader can read the post.
+	 */
+	private function open_post_as_reader( $post_id ) {
+		$this->act_as_verified_reader();
+		$this->go_to( get_permalink( $post_id ) );
+		// Access Control applies the meter after the gate decides, as it does when rendering the article.
+		$is_restricted = \Newspack\Content_Gate::is_post_restricted( $post_id ) && apply_filters( 'newspack_content_gate_restrict_post', true, $post_id );
+		// The userState request is a separate REST request, outside the article's query.
+		$this->go_to( home_url( '/' ) );
+		$this->reset_post_gates_cache();
+		$this->reset_metering_cache();
+		return ! $is_restricted;
+	}
+
+	/**
+	 * Clear the Metering request cache, so each simulated request reads the meter afresh.
+	 */
+	private function reset_metering_cache() {
+		$cache_property = new ReflectionProperty( \Newspack\Metering::class, 'logged_in_metering_cache' );
+		$cache_property->setAccessible( true );
+		$cache_property->setValue( null, array() );
+	}
+
+	/**
+	 * The reader's metered views this period, as Newspack stores them.
+	 *
+	 * @param int $gate_id Gate ID.
+	 * @return int[] Post IDs.
+	 */
+	private function get_reader_metered_post_ids( $gate_id ) {
+		$meter_data = get_user_meta( $this->reader_id, \Newspack\Metering::METERING_META_KEY . '_' . \Newspack\Metering::get_meter_key( $gate_id, true ), true );
+		return is_array( $meter_data ) ? array_map( 'intval', $meter_data['content'] ?? array() ) : array();
+	}
+
+	/**
+	 * A reader the Newspack meter lets through has access the publisher grants.
+	 * Reporting it to Google keeps Google from offering its Extended Access
+	 * prompt on an article the reader can already read. The reader stays
+	 * identified, because METERING still describes a registered reader.
+	 */
+	public function test_user_state_reports_the_newspack_meter_as_metering() {
+		$this->create_metered_paywall_gate( 5 );
+		$this->assertTrue( $this->open_post_as_reader( $this->post_id ), 'The meter should let the reader read the article.' );
+
+		$user_state = $this->get_reader_user_state();
+
+		$this->assertTrue( $user_state['granted'] );
+		$this->assertSame( 'METERING', $user_state['grantReason'] );
+		$this->assertArrayHasKey( 'id', $user_state );
+		$this->assertSame( strtotime( get_userdata( $this->reader_id )->user_registered ), $user_state['registrationTimestamp'] );
+	}
+
+	/**
+	 * A site can turn metering off, or veto metered access, through Newspack's
+	 * filters after the view is recorded. The article then stays locked, so
+	 * Google must not hear of a grant.
+	 *
+	 * @dataProvider provide_filters_that_lock_a_metered_article
+	 *
+	 * @param string $filter_name Newspack filter the site hooks.
+	 * @param string $callback    Callback that locks the article.
+	 */
+	public function test_user_state_has_no_grant_when_the_site_overrides_the_meter( $filter_name, $callback ) {
+		$this->create_metered_paywall_gate( 5 );
+		$this->assertTrue( $this->open_post_as_reader( $this->post_id ), 'The meter should record the view first.' );
+		add_filter( $filter_name, $callback );
+
+		$user_state = $this->get_reader_user_state();
+
+		remove_filter( $filter_name, $callback );
+		$this->assertFalse( $user_state['granted'] );
+	}
+
+	/**
+	 * Newspack filters a site can use to lock an article the meter recorded.
+	 *
+	 * @return array
+	 */
+	public function provide_filters_that_lock_a_metered_article() {
+		return array(
+			'metering vetoed'       => array( 'newspack_content_gate_is_logged_in_metering_allowed', '__return_false' ),
+			'metering switched off' => array( 'newspack_content_gate_metering_short_circuit', '__return_true' ),
+		);
+	}
+
+	/**
+	 * Asking for the userState never spends a metered view: the article page
+	 * already spent it, or the reader cannot read the article.
+	 */
+	public function test_user_state_does_not_spend_a_metered_view() {
+		$gate_id = $this->create_metered_paywall_gate( 5 );
+		// Inside the article's query Newspack can find the gate, so a check
+		// that spends a view would record one here.
+		$this->go_to( get_permalink( $this->post_id ) );
+
+		$user_state = $this->get_reader_user_state();
+
+		$this->assertFalse( $user_state['granted'] );
+		$this->assertSame( array(), $this->get_reader_metered_post_ids( $gate_id ) );
+	}
+
+	/**
+	 * Once the meter is spent the reader has no access, and Google gets a
+	 * registered reader without a grant, so it can offer Extended Access.
+	 */
+	public function test_user_state_has_no_grant_once_the_newspack_meter_is_spent() {
+		$this->create_metered_paywall_gate( 1 );
+		$this->assertTrue( $this->open_post_as_reader( $this->factory->post->create() ), 'The first article should use the only metered view.' );
+		$this->assertFalse( $this->open_post_as_reader( $this->post_id ), 'The spent meter should keep the article locked.' );
+
+		$user_state = $this->get_reader_user_state();
+
+		$this->assertFalse( $user_state['granted'] );
+		$this->assertArrayNotHasKey( 'grantReason', $user_state );
+		$this->assertArrayHasKey( 'id', $user_state );
 	}
 
 	/**

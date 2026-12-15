@@ -411,6 +411,69 @@ class REST_Controller {
 	}
 
 	/**
+	 * Whether the Newspack Access Control meter has let the current reader open
+	 * the post this period.
+	 *
+	 * Google must hear about this access. Told `granted: false`, it offers its
+	 * Extended Access prompt on an article the reader can already read, and
+	 * spends the reader's Extended Access grant there.
+	 *
+	 * Asking must not spend a metered view, so this does not call
+	 * `Metering::is_logged_in_metering_allowed()`. The article page spent the
+	 * view before Google asks, so a post the meter recorded this period is one
+	 * the reader was let through. A gate whose meter is off, an unverified reader
+	 * on a gate that requires verification, and a site that switches metering off
+	 * or vetoes metered access through Newspack's filters all keep the article
+	 * locked, so none of them gets a grant from a recorded view.
+	 *
+	 * Only Access Control gates are read. Legacy WooCommerce Memberships gates
+	 * also meter signed-in readers, but this has not been checked against them.
+	 *
+	 * @param int $post_id The post ID.
+	 * @return bool
+	 */
+	private static function is_post_metered_for_current_reader( int $post_id ): bool {
+		if ( ! $post_id || DependencyChecker::is_wc_memberships_loaded() || ! DependencyChecker::is_newspack_access_control_active() ) {
+			return false;
+		}
+		if ( ! is_callable( array( '\Newspack\Metering', 'get_meter_key' ) ) || ! is_callable( array( '\Newspack\Metering', 'offers_metering' ) ) ) {
+			return false;
+		}
+		/** This filter is documented in newspack-plugin's Metering::is_metering(). */
+		if ( null !== apply_filters( 'newspack_content_gate_metering_short_circuit', null ) ) {
+			return false;
+		}
+		// Only a restricted post has a meter to report. The check also resolves
+		// the gate that `get_gate_post_id()` reads.
+		if ( ! \Newspack\Content_Gate::is_post_restricted( $post_id ) ) {
+			return false;
+		}
+		$gate_id = \Newspack\Content_Gate::get_gate_post_id( $post_id );
+		if ( ! $gate_id || ! \Newspack\Metering::offers_metering( $gate_id ) ) {
+			return false;
+		}
+		$user = wp_get_current_user();
+		if ( \Newspack\Content_Gate::requires_account_verification( $gate_id ) && \Newspack\Reader_Activation::is_user_reader( $user ) && ! \Newspack\Reader_Activation::is_reader_verified( $user ) ) {
+			return false;
+		}
+		$meter = get_user_meta( $user->ID, \Newspack\Metering::METERING_META_KEY . '_' . \Newspack\Metering::get_meter_key( $gate_id, true ), true );
+		if ( ! is_array( $meter ) || empty( $meter['content'] ) ) {
+			return false;
+		}
+		// A stored 0 has no reset to compare against. Views from an earlier period
+		// are already gone: the article page clears them before Google asks.
+		$expiration = (int) ( $meter['expiration'] ?? 0 );
+		if ( $expiration && $expiration <= time() ) {
+			return false;
+		}
+		if ( ! in_array( $post_id, array_map( 'intval', (array) $meter['content'] ), true ) ) {
+			return false;
+		}
+		/** This filter is documented in newspack-plugin's Metering::is_logged_in_metering_allowed(). */
+		return (bool) apply_filters( 'newspack_content_gate_is_logged_in_metering_allowed', true, $post_id );
+	}
+
+	/**
 	 * Starts the reader's session and keeps `$_COOKIE` in step with it.
 	 *
 	 * `Reader_Activation::set_current_reader()` ends the current session and
@@ -736,9 +799,10 @@ class REST_Controller {
 			);
 		}
 
-		// Metered: a previously granted unlock cookie is present for this post.
+		// Metered: a previously granted unlock cookie is present for this post,
+		// or Newspack's meter let the reader open it.
 		$cookie_name = self::get_unlock_cookie_name( $post_id, $user_id );
-		if ( $post_id && isset( $_COOKIE[ $cookie_name ] ) ) {
+		if ( ( $post_id && isset( $_COOKIE[ $cookie_name ] ) ) || self::is_post_metered_for_current_reader( $post_id ) ) {
 			return self::user_state_response(
 				array(
 					'id'                    => $user_state_id,
