@@ -262,6 +262,10 @@ function initGaaMetering() {
 	 * input on the page itself. A browser without `navigator.userActivation`
 	 * leaves the page alone.
 	 *
+	 * When the publisher set a subscription page, Subscribe takes the reader
+	 * there instead. Google's Showcase review expects this. The page-load call
+	 * never redirects, by the same activation check.
+	 *
 	 * An overlay gate is already on screen and is left alone, as is a page
 	 * without Newspack's gate (WooCommerce Memberships' own notice, or no
 	 * paywall). The article stays locked, and checkout is not opened directly:
@@ -272,6 +276,10 @@ function initGaaMetering() {
 			&& navigator.userActivation.isActive
 			&& performance.now() - lastPageInputAt > TRANSIENT_ACTIVATION_MS;
 		if ( ! activatedByGoogleFrame ) {
+			return;
+		}
+		if ( authenticationSettings.subscriptionURL ) {
+			window.location.assign( authenticationSettings.subscriptionURL );
 			return;
 		}
 		const gate = document.querySelector( '.newspack-content-gate__inline-gate' );

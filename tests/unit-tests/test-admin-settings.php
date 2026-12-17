@@ -30,6 +30,7 @@ class Newspack_Test_Admin_Settings extends WP_UnitTestCase {
 		$GLOBALS['_registered_pages'] = array();
 		$GLOBALS['_parent_pages']     = array();
 		delete_option( Admin_Settings::GOOGLE_CLIENT_API_ID_OPTION );
+		delete_option( Admin_Settings::SUBSCRIPTION_URL_OPTION );
 	}
 
 	/**
@@ -146,6 +147,74 @@ class Newspack_Test_Admin_Settings extends WP_UnitTestCase {
 			0,
 			get_settings_errors( Admin_Settings::GOOGLE_CLIENT_API_ID_OPTION ),
 			'A valid value must not surface a settings error.'
+		);
+	}
+
+	/**
+	 * The subscription page can live on the site or on an external platform,
+	 * so any absolute http(s) URL is kept, and clearing the field restores the
+	 * default scroll to the paywall.
+	 */
+	public function test_subscription_url_accepts_absolute_http_urls_and_empty() {
+		Admin_Settings::register_settings();
+
+		update_option( Admin_Settings::SUBSCRIPTION_URL_OPTION, '  https://subscribe.example.org/offers?plan=annual ' );
+		$this->assertSame(
+			'https://subscribe.example.org/offers?plan=annual',
+			get_option( Admin_Settings::SUBSCRIPTION_URL_OPTION ),
+			'An absolute https URL must be saved, trimmed.'
+		);
+
+		update_option( Admin_Settings::SUBSCRIPTION_URL_OPTION, '' );
+		$this->assertSame( '', get_option( Admin_Settings::SUBSCRIPTION_URL_OPTION ), 'Clearing the field must save an empty value.' );
+		$this->assertCount( 0, get_settings_errors( Admin_Settings::SUBSCRIPTION_URL_OPTION ), 'Valid values must not surface an error.' );
+	}
+
+	/**
+	 * A value the reader cannot be sent to is refused with one error, and the
+	 * previously saved URL stays in place.
+	 *
+	 * @dataProvider provide_unusable_subscription_urls
+	 *
+	 * @param string $submitted_value The value typed into the field.
+	 */
+	public function test_unusable_subscription_url_keeps_previous_value( $submitted_value ) {
+		update_option( Admin_Settings::SUBSCRIPTION_URL_OPTION, 'https://example.org/subscribe' );
+		Admin_Settings::register_settings();
+
+		update_option( Admin_Settings::SUBSCRIPTION_URL_OPTION, $submitted_value );
+
+		$this->assertSame(
+			'https://example.org/subscribe',
+			get_option( Admin_Settings::SUBSCRIPTION_URL_OPTION ),
+			'An unusable value must not replace the saved URL.'
+		);
+		$settings_errors = get_settings_errors( Admin_Settings::SUBSCRIPTION_URL_OPTION );
+		$this->assertCount( 1, $settings_errors, 'An unusable value must surface exactly one settings error.' );
+		$this->assertSame( 'error', $settings_errors[0]['type'] );
+	}
+
+	/**
+	 * A value written without the settings page, such as with WP-CLI, skips
+	 * the sanitize callback, so the URL handed to the script is checked again.
+	 */
+	public function test_unusable_stored_subscription_url_is_not_handed_out() {
+		update_option( Admin_Settings::SUBSCRIPTION_URL_OPTION, 'subscribe-page' );
+
+		$this->assertSame( '', Admin_Settings::get_subscription_url(), 'A stored value that is not an absolute http(s) URL must not reach the script.' );
+	}
+
+	/**
+	 * Values the subscription URL field must refuse.
+	 *
+	 * @return array[]
+	 */
+	public function provide_unusable_subscription_urls() {
+		return array(
+			'bare path'         => array( 'subscribe-page' ),
+			'relative path'     => array( '/subscribe' ),
+			'javascript scheme' => array( 'javascript:alert(1)' ),
+			'no host'           => array( 'https://' ),
 		);
 	}
 

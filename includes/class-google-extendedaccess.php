@@ -10,7 +10,7 @@ namespace Newspack\ExtendedAccess;
 
 use Newspack;
 
-define( 'NEWSPACK_SWG_SCRIPT_VERSION', '1.0.6' );
+define( 'NEWSPACK_SWG_SCRIPT_VERSION', '1.0.7' );
 
 /**
  * Registers required scripts for SwG implementation
@@ -208,6 +208,7 @@ class Google_ExtendedAccess {
 				// from a subdirectory, a non-standard port, or with plain
 				// permalinks (where REST lives under `?rest_route=`).
 				'restURL'           => esc_url_raw( rest_url( REST_Controller::NAMESPACE . '/' ) ),
+				'subscriptionURL'   => Admin_Settings::get_subscription_url(),
 			)
 		);
 
