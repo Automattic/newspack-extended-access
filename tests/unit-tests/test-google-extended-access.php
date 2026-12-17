@@ -79,6 +79,35 @@ class Newspack_Test_Google_ExtendedAccess extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The script reads the subscription page from its localized settings, and
+	 * an empty value is what keeps Subscribe scrolling to the paywall.
+	 */
+	public function test_script_receives_subscription_url() {
+		$this->setOutputCallback( function() {} );
+		$this->go_to_with_gaa( get_permalink( $this->post ) );
+
+		do_action( 'wp_head' );
+		$this->assertSame( '', $this->get_localized_settings()['subscriptionURL'], 'With no page saved, the script must get an empty value.' );
+
+		wp_dequeue_script( 'newspack-swg' );
+		wp_deregister_script( 'newspack-swg' );
+		update_option( \Newspack\ExtendedAccess\Admin_Settings::SUBSCRIPTION_URL_OPTION, 'https://example.org/subscribe' );
+		do_action( 'wp_head' );
+		$this->assertSame( 'https://example.org/subscribe', $this->get_localized_settings()['subscriptionURL'], 'The saved subscription page must reach the script.' );
+	}
+
+	/**
+	 * Decodes the settings object localized to the SwG script.
+	 *
+	 * @return array
+	 */
+	private function get_localized_settings() {
+		$localized_script = wp_scripts()->get_data( 'newspack-swg', 'data' );
+		preg_match( '/var authenticationSettings = (\{.*\});/s', $localized_script, $matches );
+		return json_decode( $matches[1], true );
+	}
+
+	/**
 	 * Captures whatever the LD+JSON hook emits for the current view.
 	 *
 	 * @return string

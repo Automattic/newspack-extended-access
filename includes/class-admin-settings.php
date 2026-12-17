@@ -15,7 +15,7 @@ namespace Newspack\ExtendedAccess;
  * WC_Settings_Memberships_Option_Tab), it remains reachable on sites gated by
  * Newspack Access Control, where WooCommerce Memberships is deactivated and
  * the wc-settings Memberships tab does not exist. Both surfaces read and
- * write the same option.
+ * write the Google Client API ID; the subscription page URL is only here.
  */
 class Admin_Settings {
 
@@ -23,6 +23,12 @@ class Admin_Settings {
 	 * Option storing the Google Client API ID.
 	 */
 	const GOOGLE_CLIENT_API_ID_OPTION = 'newspack_extended_access__google_client_api_id';
+
+	/**
+	 * Option storing the subscription page that Subscribe on Google's prompt
+	 * leads to. Empty means Subscribe scrolls to the paywall in the article.
+	 */
+	const SUBSCRIPTION_URL_OPTION = 'newspack_extended_access__subscription_url';
 
 	/**
 	 * Settings page slug.
@@ -120,6 +126,58 @@ class Admin_Settings {
 			self::SECTION_ID,
 			array( 'label_for' => self::GOOGLE_CLIENT_API_ID_OPTION )
 		);
+
+		register_setting(
+			self::SETTINGS_GROUP,
+			self::SUBSCRIPTION_URL_OPTION,
+			array(
+				'type'              => 'string',
+				'sanitize_callback' => array( __CLASS__, 'sanitize_subscription_url' ),
+				'default'           => '',
+			)
+		);
+
+		add_settings_field(
+			self::SUBSCRIPTION_URL_OPTION,
+			__( 'Subscription page URL', 'newspack-extended-access' ),
+			array( __CLASS__, 'render_subscription_url_field' ),
+			self::PAGE_SLUG,
+			self::SECTION_ID,
+			array( 'label_for' => self::SUBSCRIPTION_URL_OPTION )
+		);
+	}
+
+	/**
+	 * Get the subscription page that Subscribe on Google's prompt leads to.
+	 *
+	 * Checked again on read because the sanitize callback is only registered
+	 * in wp-admin: a value written another way, such as `wp option update`,
+	 * would otherwise reach `window.location.assign()` as typed.
+	 *
+	 * @return string The URL, or an empty string to scroll to the paywall instead.
+	 */
+	public static function get_subscription_url(): string {
+		return self::normalize_subscription_url( get_option( self::SUBSCRIPTION_URL_OPTION, '' ) );
+	}
+
+	/**
+	 * Normalize a subscription page URL, or reject it.
+	 *
+	 * The page can be on the site or on an external subscription platform, so
+	 * any absolute http(s) URL is accepted. A bare path would resolve against
+	 * each article's own URL, and esc_url_raw() would turn one into a hostname,
+	 * so both are rejected.
+	 *
+	 * @param mixed $value The raw value.
+	 * @return string The escaped URL, or an empty string when the value is empty or unusable.
+	 */
+	protected static function normalize_subscription_url( $value ): string {
+		$value = trim( (string) $value );
+		if ( ! preg_match( '#^https?://#i', $value ) ) {
+			return '';
+		}
+		$url = esc_url_raw( $value, array( 'http', 'https' ) );
+		return empty( wp_parse_url( $url, PHP_URL_HOST ) ) ? '' : $url;
 	}
 
 	/**
@@ -138,29 +196,66 @@ class Admin_Settings {
 		// sanitize_option_*), so the admin-only settings-error API may be
 		// unavailable, e.g. under WP-CLI.
 		if ( '' !== $value && ! DependencyChecker::is_valid_client_id( $value ) && function_exists( 'add_settings_error' ) ) {
-			// The callback can run twice for a single save (when the option row
-			// does not exist yet, update_option falls through to add_option and
-			// the sanitizer runs again), so only warn if it is not already
-			// queued. The queue global is read directly rather than through
-			// get_settings_errors(), which deletes the settings_errors transient
-			// as a side effect on a request carrying settings-updated=true.
-			$already_warned = false;
-			foreach ( $GLOBALS['wp_settings_errors'] ?? array() as $settings_error ) {
-				if ( 'invalid_google_client_api_id' === $settings_error['code'] ) {
-					$already_warned = true;
-					break;
-				}
-			}
-			if ( ! $already_warned ) {
-				add_settings_error(
-					self::GOOGLE_CLIENT_API_ID_OPTION,
-					'invalid_google_client_api_id',
-					__( 'The Google Client API ID does not look valid. It should look like 1234567890-abcdef.apps.googleusercontent.com. Extended Access will remain inactive until a valid ID is saved.', 'newspack-extended-access' ),
-					'warning'
-				);
-			}
+			self::add_settings_error_once(
+				self::GOOGLE_CLIENT_API_ID_OPTION,
+				'invalid_google_client_api_id',
+				__( 'The Google Client API ID does not look valid. It should look like 1234567890-abcdef.apps.googleusercontent.com. Extended Access will remain inactive until a valid ID is saved.', 'newspack-extended-access' ),
+				'warning'
+			);
 		}
 		return $value;
+	}
+
+	/**
+	 * Sanitize the subscription page URL.
+	 *
+	 * An empty value clears the setting. An unusable one is refused with an
+	 * error and the saved URL stays in place.
+	 *
+	 * @param mixed $value The raw submitted value.
+	 * @return string The sanitized value.
+	 */
+	public static function sanitize_subscription_url( $value ): string {
+		if ( '' === trim( (string) $value ) ) {
+			return '';
+		}
+		$url = self::normalize_subscription_url( $value );
+		if ( '' !== $url ) {
+			return $url;
+		}
+		// Same as for the client ID: the settings-error API is admin-only.
+		if ( function_exists( 'add_settings_error' ) ) {
+			self::add_settings_error_once(
+				self::SUBSCRIPTION_URL_OPTION,
+				'invalid_subscription_url',
+				__( 'The subscription page URL was not saved. Enter a full address that starts with https:// or http://.', 'newspack-extended-access' ),
+				'error'
+			);
+		}
+		return (string) get_option( self::SUBSCRIPTION_URL_OPTION, '' );
+	}
+
+	/**
+	 * Queue a settings error unless one with the same code is already queued.
+	 *
+	 * A sanitize callback can run twice for a single save: when the option row
+	 * does not exist yet, update_option falls through to add_option and the
+	 * sanitizer runs again. The queue global is read directly rather than
+	 * through get_settings_errors(), which deletes the settings_errors
+	 * transient as a side effect on a request carrying settings-updated=true.
+	 *
+	 * @param string $setting Option the error belongs to.
+	 * @param string $code    Error code.
+	 * @param string $message Error message.
+	 * @param string $type    Error type: error, warning, success or info.
+	 */
+	protected static function add_settings_error_once( string $setting, string $code, string $message, string $type ): void {
+		foreach ( $GLOBALS['wp_settings_errors'] ?? array() as $settings_error ) {
+			if ( $code === $settings_error['code'] ) {
+				return;
+			}
+		}
+		add_settings_error( $setting, $code, $message, $type );
 	}
 
 	/**
@@ -214,6 +309,26 @@ class Admin_Settings {
 				esc_html( $allowed_referrers )
 			);
 			?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Render the subscription page URL field.
+	 */
+	public static function render_subscription_url_field() {
+		?>
+		<input
+			type="url"
+			id="<?php echo esc_attr( self::SUBSCRIPTION_URL_OPTION ); ?>"
+			name="<?php echo esc_attr( self::SUBSCRIPTION_URL_OPTION ); ?>"
+			value="<?php echo esc_attr( get_option( self::SUBSCRIPTION_URL_OPTION, '' ) ); ?>"
+			class="large-text code"
+			placeholder="https://example.com/subscribe"
+			aria-describedby="<?php echo esc_attr( self::SUBSCRIPTION_URL_OPTION ); ?>_description"
+		/>
+		<p class="description" id="<?php echo esc_attr( self::SUBSCRIPTION_URL_OPTION ); ?>_description">
+			<?php esc_html_e( 'Optional. When a reader clicks Subscribe on Google\'s Extended Access prompt, they go to this page. Leave it empty to scroll the reader to the paywall in the article instead.', 'newspack-extended-access' ); ?>
 		</p>
 		<?php
 	}

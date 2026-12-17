@@ -30,6 +30,18 @@ Sites with WooCommerce Memberships can also use `WooCommerce` > `Settings` > `Me
 
 ![Configure Google Client API ID](assets/media/configure-google-client-api-id.png)
 
+### Setting up the subscription page
+
+When a reader clicks `Subscribe` on Google's Extended Access prompt, the article scrolls to its paywall. To send the reader to a subscription offer page instead, log in to the site dashboard as an `Administrator`:
+1. Open the `Settings` menu.
+2. Select `Extended Access`.
+3. Add the full address of the page to `Subscription page URL`, for example `https://example.com/subscribe`. The page can be on another site.
+4. Click `Save Changes`.
+
+To go back to scrolling to the paywall, clear the field and save. The field is only on `Settings` > `Extended Access`.
+
+When Google declines Extended Access as the article loads, the reader stays on the article.
+
 ## Reader accounts
 
 The `sub` claim in Google's ID token identifies a reader, so an account stays linked to its Google Account when the address changes.
