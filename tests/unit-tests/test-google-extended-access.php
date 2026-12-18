@@ -79,6 +79,22 @@ class Newspack_Test_Google_ExtendedAccess extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Browsers keep the script for years under one URL, so each plugin release
+	 * has to give it a new one. A release edits only the plugin's `Version`
+	 * header.
+	 */
+	public function test_script_version_is_the_plugin_release() {
+		$this->setOutputCallback( function() {} );
+		$this->go_to_with_gaa( get_permalink( $this->post ) );
+
+		do_action( 'wp_head' );
+
+		$plugin_data = get_file_data( dirname( __DIR__, 2 ) . '/newspack-extended-access.php', array( 'Version' => 'Version' ) );
+		$this->assertNotEmpty( $plugin_data['Version'] );
+		$this->assertSame( $plugin_data['Version'], wp_scripts()->registered['newspack-swg']->ver );
+	}
+
+	/**
 	 * The script reads the subscription page from its localized settings, and
 	 * an empty value is what keeps Subscribe scrolling to the paywall.
 	 */
