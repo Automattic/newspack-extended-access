@@ -10,8 +10,6 @@ namespace Newspack\ExtendedAccess;
 
 use Newspack;
 
-define( 'NEWSPACK_SWG_SCRIPT_VERSION', '1.0.7' );
-
 /**
  * Registers required scripts for SwG implementation
  * specific to Newspack functionality.
@@ -154,6 +152,19 @@ class Google_ExtendedAccess {
 	}
 
 	/**
+	 * Gets the plugin's release version from its `Version` header.
+	 *
+	 * The header is the only version a release edits, so a script URL built on it
+	 * changes with every release.
+	 *
+	 * @return string
+	 */
+	private static function get_plugin_version(): string {
+		$plugin_data = get_file_data( dirname( __DIR__ ) . '/newspack-extended-access.php', array( 'Version' => 'Version' ) );
+		return $plugin_data['Version'];
+	}
+
+	/**
 	 * Enqueues scripts for Google Extended Access and Newspack SWG script.
 	 */
 	public static function enqueue_script() {
@@ -178,7 +189,7 @@ class Google_ExtendedAccess {
 
 		// Newspack Extended Access Script.
 		$assets_path = plugins_url( '../assets/', __FILE__ );
-		wp_register_script( 'newspack-swg', $assets_path . 'js/newspack-swg.js', array(), NEWSPACK_SWG_SCRIPT_VERSION, array( 'strategy' => 'async' ) );
+		wp_register_script( 'newspack-swg', $assets_path . 'js/newspack-swg.js', array(), self::get_plugin_version(), array( 'strategy' => 'async' ) );
 		wp_enqueue_script( 'newspack-swg' );
 
 		$home_url_parts    = wp_parse_url( home_url() );
