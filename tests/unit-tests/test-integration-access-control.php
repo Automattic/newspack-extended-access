@@ -839,6 +839,14 @@ class Newspack_Test_Integration_Access_Control extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A reason another integration gave for one feed is more specific than the
+	 * general one, and can contradict it: that feed may need a password.
+	 */
+	public function test_feed_setting_keeps_a_reason_already_given() {
+		$this->assertSame( 'The app controls this feed.', apply_filters( 'newspack_rss_feed_restriction_locked', 'The app controls this feed.' ) );
+	}
+
+	/**
 	 * The filters behind the two feed restriction controls.
 	 *
 	 * @return array[]

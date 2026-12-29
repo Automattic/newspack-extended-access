@@ -150,6 +150,10 @@ class SinglePost_Subscription {
 		if ( DependencyChecker::is_wc_memberships_loaded() ) {
 			return $locked;
 		}
+		// A reason already given can be about one feed in particular, so it stands.
+		if ( is_string( $locked ) && '' !== $locked ) {
+			return $locked;
+		}
 		return __( 'Newspack Extended Access is active, so feeds include restricted articles like any other article. Anyone with the feed URL can read what the feed includes. Google News needs the full text to offer Extended Access. This setting has no effect while the plugin is active.', 'newspack-extended-access' );
 	}
 
