@@ -827,6 +827,30 @@ class Newspack_Test_Integration_Access_Control extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Extended Access overrides both feed restriction settings, so each settings
+	 * screen gets a reason to show its control as disabled.
+	 *
+	 * @dataProvider provide_feed_setting_lock_filters
+	 *
+	 * @param string $lock_filter Filter the settings screen reads.
+	 */
+	public function test_feed_settings_are_declared_overridden( $lock_filter ) {
+		$this->assertStringContainsString( 'Newspack Extended Access', apply_filters( $lock_filter, false ) );
+	}
+
+	/**
+	 * The filters behind the two feed restriction controls.
+	 *
+	 * @return array[]
+	 */
+	public function provide_feed_setting_lock_filters() {
+		return array(
+			'site-wide setting'       => array( 'newspack_content_gate_feed_restriction_locked' ),
+			'setting on one RSS feed' => array( 'newspack_rss_feed_restriction_locked' ),
+		);
+	}
+
+	/**
 	 * The unlock-article endpoint reports a metered unlock as an unlock, not as
 	 * SUBSCRIBER: holding an unlock cookie is not full gate access. The reader
 	 * here already holds one, so the endpoint answers ALREADY_UNLOCKED — the
