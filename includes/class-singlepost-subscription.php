@@ -53,6 +53,10 @@ class SinglePost_Subscription {
 		 */
 		add_filter( 'newspack_is_post_restricted', [ __CLASS__, 'unrestrict_feed_content' ], 20, 2 );
 
+		// The site-wide feed setting, and the one on each RSS feed.
+		add_filter( 'newspack_content_gate_feed_restriction_locked', [ __CLASS__, 'declare_feed_restriction_locked' ] );
+		add_filter( 'newspack_rss_feed_restriction_locked', [ __CLASS__, 'declare_feed_restriction_locked' ] );
+
 		/*
 		 * The metering short-circuit is still needed on top of the predicate:
 		 * surfaces such as the metering countdown call Metering::is_metering()
@@ -128,6 +132,29 @@ class SinglePost_Subscription {
 			return false;
 		}
 		return $is_post_restricted;
+	}
+
+	/**
+	 * Tell Newspack's settings screens that unrestrict_feed_content() overrides
+	 * the feed restriction settings, so they show the controls disabled with
+	 * this reason. It must stand down in the same cases as that method, or the
+	 * screens describe an override that is not in force.
+	 *
+	 * The reason names public access because locking the control on an RSS feed
+	 * also hides Newspack's own warning about it.
+	 *
+	 * @param false|string $locked Reason feeds are locked, or false.
+	 * @return false|string
+	 */
+	public static function declare_feed_restriction_locked( $locked ) {
+		if ( DependencyChecker::is_wc_memberships_loaded() ) {
+			return $locked;
+		}
+		// A reason already given can be about one feed in particular, so it stands.
+		if ( is_string( $locked ) && '' !== $locked ) {
+			return $locked;
+		}
+		return __( 'Newspack Extended Access is active, so feeds include restricted articles like any other article. Anyone with the feed URL can read what the feed includes. Google News needs the full text to offer Extended Access. This setting has no effect while the plugin is active.', 'newspack-extended-access' );
 	}
 
 	/**

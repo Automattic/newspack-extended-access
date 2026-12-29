@@ -272,4 +272,12 @@ class Newspack_Test_Google_ExtendedAccess extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'window.initGaaMetering', html_entity_decode( $printed_scripts ) );
 		$this->assertStringContainsString( 'window.GaaMetering', file_get_contents( dirname( __DIR__, 2 ) . '/assets/js/newspack-swg.js' ) ); // phpcs:ignore WordPressVIPMinimum.Performance.FetchingRemoteData.FileGetContentsUnknown
 	}
+
+	/**
+	 * Under WooCommerce Memberships the feed exemption stands down, so the feed
+	 * settings must not be described as overridden.
+	 */
+	public function test_feed_settings_are_not_declared_overridden_under_memberships() {
+		$this->assertFalse( ExtendedAccess\SinglePost_Subscription::declare_feed_restriction_locked( false ) );
+	}
 }
