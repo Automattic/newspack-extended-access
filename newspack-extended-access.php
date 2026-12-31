@@ -6,7 +6,7 @@
  * Author:          Automattic
  * Text Domain:     newspack-extended-access
  * Domain Path:     /languages
- * Version:         1.2.7
+ * Version:         1.2.8
  *
  * @package Newspack\ExtendedAccess
  */
